@@ -3,14 +3,9 @@ import Testing
 
 struct FoundationModelsTests {
 
-    @Test("Foundation models are required", .enabled(if: FoundationModelsService().isAvailable))
+    @Test("Generates questions with the local foundation model", .enabled(if: FoundationModelsService().isAvailable, "Foundation model is not available"))
     func testReflectionQuestionGeneration() async throws {
         let service = FoundationModelsService()
-
-        guard await service.isAvailable else {
-            print("Skipped: Apple Intelligence is unavaliable in this simulator/device")
-            return
-        }
 
         let questions = try await service.generateQuestions(for: Movie.mock.overview)
 
