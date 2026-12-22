@@ -1,6 +1,6 @@
 import Foundation
 
-func parseLLMResponseBody(responseBody: String) -> [String] {
+nonisolated func parseLLMResponseBody(responseBody: String) -> [String] {
     return responseBody.components(separatedBy: .newlines)
     .map { $0.trimmingCharacters(in: .whitespacesAndNewlines)}
     .map { line in

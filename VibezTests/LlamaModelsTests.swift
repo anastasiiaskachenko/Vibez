@@ -2,17 +2,11 @@ import Testing
 @testable import Vibez
 
 struct LlamaModelsTests {
-    @Test func testReflectionQuestionGeneration() async throws {
-        let service = await LlamaModelService()
+    @Test("Generates questions with the local Llama model", .enabled(if: LlamaModelService().isAvailable, "Llama model not downloaded"))
+    func testReflectionQuestionGeneration() async throws {
+        let service = LlamaModelService()
 
-        if await !service.isAvailable {
-            try await LlamaModelManager.shared.downloadModel { progress in
-                    print("Progress: \(progress)")
-                }
-
-        }
-
-        let questions = try await service.generatePrompts(for: Movie.mock.overview)
+        let questions = try await service.generateQuestions(for: Movie.mock.overview)
 
         #expect(!questions.isEmpty)
         print("[Llama] Generated \(questions.count) questions:")

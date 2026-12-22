@@ -1,17 +1,21 @@
 import Foundation
 import Synchronization
+import SwiftLlama
 
 actor LlamaModelManager {
     static let shared = LlamaModelManager()
 
     let modelFileName = "qwen2.5-1.5b-instruct-q4_k_m.gguf"
+    let expectedModelSize: Int64 = 1_117_320_736
+
+    // it's pinned to an exact commit so the downloaded file can't change, and when upgrading you should change the hash and the expected size together.
     let remoteURL = URL(string:
         """
-        https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf
+        https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/91cad51170dc346986eccefdc2dd33a9da36ead9/qwen2.5-1.5b-instruct-q4_k_m.gguf
         """
     )!
 
-    var localModelURL: URL {
+    nonisolated var localModelURL: URL {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         let dir = appSupport.appendingPathComponent("Models", isDirectory: true)
 
@@ -21,15 +25,8 @@ actor LlamaModelManager {
         return dir.appendingPathComponent(modelFileName)
     }
 
-    var isModelReady: Bool {
-        guard FileManager.default.fileExists(atPath: localModelURL.path) else { return false }
-
-        if let attributes = try? FileManager.default.attributesOfItem(atPath: localModelURL.path),
-           let size = attributes[.size] as? Int64 {
-            return size > 500_000_000
-        }
-
-        return false
+    nonisolated var isModelReady: Bool {
+        return hasExpectedSize(at: localModelURL)
     }
 
     private var downloadTask: Task<URL, Error>?
@@ -53,40 +50,68 @@ actor LlamaModelManager {
                 throw URLError(.badServerResponse)
             }
 
+            guard hasExpectedSize(at: tempFileURL) else {
+                try? FileManager.default.removeItem(at: tempFileURL)
+                throw URLError(.badServerResponse, userInfo: [
+                    NSLocalizedDescriptionKey: "Downloaded model file does not have the expected size."
+                ])
+            }
+
             if FileManager.default.fileExists(atPath: localModelURL.path) {
                 try FileManager.default.removeItem(at: localModelURL)
             }
 
             try FileManager.default.moveItem(at: tempFileURL, to: localModelURL)
+
             var url = localModelURL
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try url.setResourceValues(values)
 
-            //var values = URLResourceValues()
-            //values.isExcludedFromBackup = true
-            //try url.resourceValues(values)
-
-            return url
+            return localModelURL
         }
 
         downloadTask = task
         defer { downloadTask = nil }
         return try await task.value
+    }
 
+    private var llamaService: LlamaService?
 
+    func sharedLlamaService() -> LlamaService {
+        if let llamaService {
+            return llamaService
+        }
 
-        return localModelURL
+        let service = LlamaService(
+            modelUrl: localModelURL,
+            config: .init(
+                batchSize: 256,
+                maxTokenCount: 1024,
+                useGPU: true
+            )
+        )
+        llamaService = service
+        return service
     }
 
     func deleteModel() throws {
-        let tmpURL = localModelURL.appendingPathExtension("tmp")
-
-        if FileManager.default.fileExists(atPath: tmpURL.path) {
-            try? FileManager.default.removeItem(at: tmpURL)
-        }
-
         if FileManager.default.fileExists(atPath: localModelURL.path) {
             try FileManager.default.removeItem(at: localModelURL)
         }
     }
+
+    nonisolated func hasExpectedSize(at url: URL) -> Bool {
+        let path = url.path
+
+        if let attributes = try? FileManager.default.attributesOfItem(atPath: path),
+           let size = attributes[.size] as? Int64 {
+            return size == expectedModelSize
+        }
+
+        return false
+    }
+
 }
 
 nonisolated private final class DownloadProgressDelegate: NSObject, URLSessionTaskDelegate, Sendable {

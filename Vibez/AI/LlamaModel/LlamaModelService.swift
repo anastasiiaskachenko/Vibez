@@ -21,9 +21,7 @@ enum LlamaModelServiceError: LocalizedError {
 
 nonisolated struct LlamaModelService: LLMWorkerServiceProtocol {
     var isAvailable: Bool {
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        let path = appSupport.appendingPathComponent("Models/qwen2.5-1.5b-instruct-q4_k_m.gguf").path
-        return FileManager.default.fileExists(atPath: path)
+        return LlamaModelManager.shared.isModelReady
     }
 
     func generateQuestions(for overview: String) async throws -> [String] {
@@ -31,38 +29,39 @@ nonisolated struct LlamaModelService: LLMWorkerServiceProtocol {
             throw  LlamaModelServiceError.modelUnavailable
         }
 
-        let modelURL = await LlamaModelManager.shared.localModelURL
-
-        let llamaService = LlamaService(
-            modelUrl: modelURL,
-            config: .init(
-                batchSize: 256,
-                maxTokenCount: 1024,
-                useGPU: true
-            )
-        )
+        let llamaService = await LlamaModelManager.shared.sharedLlamaService()
 
         let messages = [
             LlamaChatMessage(role: .system, content: Prompt.reflection),
             LlamaChatMessage(role: .user, content: "Movie overview: \(overview)")
         ]
 
-        let stream = try await llamaService.streamCompletion(
-                of: messages,
-                samplingConfig: .init(
-                    temperature: temperature,
-                    seed: seed,
-                    topP: topP
-                )
-            )
-
         var fullResponse = ""
 
-        for try await token in stream {
-            fullResponse += token
+        do {
+            let stream = try await llamaService.streamCompletion(
+                    of: messages,
+                    samplingConfig: .init(
+                        temperature: temperature,
+                        seed: seed,
+                        topP: topP
+                    )
+                )
+
+            for try await token in stream {
+                fullResponse += token
+            }
+
+        } catch let error as CancellationError {
+            throw error
+        } catch {
+            throw LlamaModelServiceError.generationFailed(error.localizedDescription)
         }
 
         let questions = parseLLMResponseBody(responseBody: fullResponse)
-        return questions
+            guard !questions.isEmpty else {
+                throw LlamaModelServiceError.generationFailed("Invalid questions, count is 0.")
+            }
+            return questions
     }
 }
